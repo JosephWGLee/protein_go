@@ -1,0 +1,10 @@
+pyproject.toml
+src/__init__.py
+src/models_utils.py
+src/pipeline_utils.py
+src/protein_go/__init__.py
+src/protein_go/protein_go_functions.py
+src/protein_go.egg-info/PKG-INFO
+src/protein_go.egg-info/SOURCES.txt
+src/protein_go.egg-info/dependency_links.txt
+src/protein_go.egg-info/top_level.txt
