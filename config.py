@@ -8,8 +8,9 @@ DATA_DIR = PROJECT_ROOT / "assets"
 FASTA_DIR = PROJECT_ROOT / "fasta-file"
 MMSEQS2_DIR = PROJECT_ROOT / "MMseqs2"
 EMBEDDINGS_DIR = PROJECT_ROOT / "embeddings"
+FIGURES_DIR = PROJECT_ROOT / "figures"
 
-for d in (DATA_DIR, FASTA_DIR, MMSEQS2_DIR, EMBEDDINGS_DIR):
+for d in (DATA_DIR, FASTA_DIR, MMSEQS2_DIR, EMBEDDINGS_DIR, FIGURES_DIR):
     d.mkdir(parents=True, exist_ok=True)
 
 src_path = str(PROJECT_ROOT / "src")

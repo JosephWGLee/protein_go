@@ -7,7 +7,14 @@ import obonet
 import Bio
 
 from Bio import SeqIO
-from config import PROJECT_ROOT, DATA_DIR, FASTA_DIR, MMSEQS2_DIR, EMBEDDINGS_DIR
+from config import (
+    PROJECT_ROOT,
+    DATA_DIR,
+    FASTA_DIR,
+    MMSEQS2_DIR,
+    EMBEDDINGS_DIR,
+    FIGURES_DIR,
+)
 from transformers import AutoTokenizer, EsmModel, logging
 
 logging.set_verbosity_error()
@@ -86,3 +93,41 @@ sequence_df = (
 print(
     f"Dataset contains {sequence_df['EntryID'].nunique()} human, mouse and rat proteins with {sequence_df['term'].nunique()} molecular functions"
 )
+
+# Remove generic GO terms and filter for common functions (>=50 occurrences) and sequence length <= 500
+
+print(f"Pre-filtering size: {len(sequence_df)}")
+
+uninteresting_functions = [
+    "GO:0003674",  # mol function
+    "GO:0005488",  # binding
+    "GO:0005515",  # pro binding
+]
+
+common_functions = (
+    sequence_df["term"].value_counts()[sequence_df["term"].value_counts() >= 50].index
+)
+
+sequence_df = sequence_df[~sequence_df["term"].isin(uninteresting_functions)]
+sequence_df = sequence_df[sequence_df["term"].isin(common_functions)]
+sequence_df = sequence_df[sequence_df["Length"] <= 500]
+
+print(f"Post-filtering size: {len(sequence_df)}")
+
+# Clustering for more representative dataset splitting to prevent overfitting
+
+fasta_df = sequence_df[["EntryID", "Sequence"]].drop_duplicates().set_index("EntryID")
+
+output_fasta = FASTA_DIR / "output.fasta"
+
+print(f"Exporting {len(fasta_df)} sequences to {output_fasta.name}...")
+with open(output_fasta, "w") as f:
+    for EntryID, row in fasta_df.iterrows():
+        f.write(f">{EntryID}\n{row['Sequence']}\n")
+
+
+os.system(
+    f"mmseqs easy-cluster '{output_fasta}' '{MMSEQS2_DIR / 'cluster_res'}' '{MMSEQS2_DIR / 'tmp'}' --min-seq-id 0.4 -c 0.8"
+)
+
+print(f"Clustering complete. Results saved in: {MMSEQS2_DIR}")
