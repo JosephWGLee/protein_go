@@ -2,9 +2,16 @@ import pandas as pd
 import seaborn as sns
 import matplotlib.pyplot as plt
 import numpy as np
+import tensorflow as tf
 import os
 import obonet
 import Bio
+import src
+import jax
+import flax.linen as nn
+import flax.training.train_state as train_state
+import sklearn
+import optax
 
 from Bio import SeqIO
 from config import (
@@ -16,39 +23,28 @@ from config import (
     FIGURES_DIR,
 )
 from transformers import AutoTokenizer, EsmModel, logging
+from sklearn.model_selection import GroupShuffleSplit, StratifiedGroupKFold
+from tqdm.auto import tqdm
+from src.models_utils import (
+    store_sequence_embeddings,
+    load_sequence_embeddings,
+    get_go_term_descriptions,
+    build_dataset,
+    ProteinMLP,
+    compute_metrics,
+)
+from src.protein_go.protein_go_functions import convert_to_tfds, restorable
+from flax.training.train_state import TrainState
+from src.train import train
 
 logging.set_verbosity_error()
 
-model = "esm2_t33_650M_UR50D"
-model_checkpoint = "facebook/esm2_t33_650M_UR50D"
+model = "esm2_t6_8M_UR50D"
+model_checkpoint = "facebook/esm2_t6_8M_UR50D"
 tokenizer = AutoTokenizer.from_pretrained(model_checkpoint)
 model = EsmModel.from_pretrained(model_checkpoint)
-
+model.to("cuda")
 print("Tokenizer and model loaded successfully.")
-
-
-def get_go_term_descriptions(store_path: str) -> pd.DataFrame:
-    """Get GO term descriptions. Download OBO file if needed. Returns Pandas dataframe"""
-
-    if not os.path.exists(store_path):
-
-        url = "https://current.geneontology.org/ontology/go-basic.obo"
-        graph = obonet.read_obo(url)
-
-        id_to_name = {id: data.get("name") for id, data in graph.nodes(data=True)}
-
-        go_term_descriptions = pd.DataFrame(
-            zip(id_to_name.keys(), id_to_name.values()),
-            columns=["term", "description"],
-        )
-
-        go_term_descriptions.to_csv(store_path, index=False)
-
-    else:
-        go_term_descriptions = pd.read_csv(store_path)
-
-    return go_term_descriptions
-
 
 labels_path = DATA_DIR / "proteins" / "datasets" / "train_terms.tsv.zip"
 store_path = DATA_DIR / "proteins" / "datasets" / "go_term_descriptions.csv"
@@ -131,3 +127,162 @@ os.system(
 )
 
 print(f"Clustering complete. Results saved in: {MMSEQS2_DIR}")
+
+sequence_df = (
+    sequence_df[["EntryID", "Sequence", "Length", "term"]]
+    .assign(value=1)
+    .pivot(index=["EntryID", "Sequence", "Length"], columns="term", values="value")
+    .fillna(0)
+    .astype(int)
+    .reset_index()
+)
+
+# Taking the clustering data
+cluster_file = MMSEQS2_DIR / "cluster_res_cluster.tsv"
+clusters_df = pd.read_csv(cluster_file, sep="\t", names=["ClusterID", "EntryID"])
+
+# 1 row per protein ID
+unique_clusters = clusters_df[["EntryID", "ClusterID"]].drop_duplicates(
+    subset="EntryID", keep="first"
+)
+
+pre_splitting_df = sequence_df.merge(unique_clusters, on="EntryID", how="left")
+
+# Moving ClusterID to the second column
+col = pre_splitting_df.pop("ClusterID")
+pre_splitting_df.insert(1, col.name, col)
+
+print(f"Merged cluster and sequence df...")
+print(f"Number of unique clusters: {pre_splitting_df['ClusterID'].nunique()}")
+
+# Create a Test set
+test_splitter = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
+
+# Indicies for training, valid and test datasets. Keeping clusters together to prevent data leakage
+training_validation_index, test_index = next(
+    test_splitter.split(pre_splitting_df, groups=pre_splitting_df["ClusterID"])
+)
+
+# Dataframes for (training and validation) and test data sets
+df_training_validation = pre_splitting_df.iloc[training_validation_index].reset_index(
+    drop=True
+)
+test_data = pre_splitting_df.iloc[test_index].reset_index(drop=True)
+
+# Trying to balance GO terms across the folds. Imperfect with low GO terms but have to do it.
+sgkf = StratifiedGroupKFold(n_splits=5, random_state=42, shuffle=True)
+
+for fold, (train_sequence_ids, valid_sequence_ids) in enumerate(
+    sgkf.split(
+        df_training_validation,
+        df_training_validation["ClusterID"],
+        groups=df_training_validation["ClusterID"],
+    )
+):
+    training_data = df_training_validation.iloc[train_sequence_ids]
+    validation_data = df_training_validation.iloc[valid_sequence_ids]
+
+# Checking size of the dataset splits
+sequence_splits = {"train": training_data, "valid": validation_data, "test": test_data}
+
+for split, df in sequence_splits.items():
+    print(f"{split} dataset has {len(df)} entries")
+
+# Extracting and storing mean embedding for each protein sequence
+
+for split, df in sequence_splits.items():
+    store_sequence_embeddings(
+        sequence_df=df,
+        store_prefix=f"mean_embeddings_{split}",
+        tokenizer=tokenizer,
+        model=model,
+        directory=EMBEDDINGS_DIR,
+        force=True,
+    )
+
+    # Datasets for the model
+
+train_df = load_sequence_embeddings(
+    "mean_embeddings_train", model_checkpoint=model_checkpoint, directory=EMBEDDINGS_DIR
+)
+valid_df = load_sequence_embeddings(
+    "mean_embeddings_valid", model_checkpoint=model_checkpoint, directory=EMBEDDINGS_DIR
+)
+test_df = load_sequence_embeddings(
+    "mean_embeddings_test", model_checkpoint=model_checkpoint, directory=EMBEDDINGS_DIR
+)
+
+train_ds = convert_to_tfds(train_df, is_training=True)
+
+batch_size = 32
+batch = next(iter(train_ds.batch(batch_size)))
+
+emb_shape = batch["embedding"].shape
+tar_shape = batch["target"].shape
+
+print(f"Embedding Shape: {emb_shape} (Expected: (32, 640))")
+
+dataset_splits = build_dataset(EMBEDDINGS_DIR, model_checkpoint=model_checkpoint)
+
+targets = list(train_df.columns[train_df.columns.str.contains("GO:")])
+mlp = ProteinMLP(num_targets=len(targets))
+
+
+@jax.jit  # Jax just in time compilation (speeds it all up)
+def train_step(state, batch):
+    """Run a single training step and update model parametres"""
+
+    def calculate_loss(params):
+        """Compute sigmoid cross-entropy loss from logits"""  # (unnormalised numerical scores/sigmoid curve loss)
+        logits = state.apply_fn({"params": params}, x=batch["embedding"])
+        loss = optax.sigmoid_binary_cross_entropy(logits, batch["target"]).mean()
+        return loss
+
+    grad_fn = jax.value_and_grad(calculate_loss, has_aux=False)
+    loss, grads = grad_fn(state.params)
+    state = state.apply_gradients(grads=grads)
+    return state, loss
+
+
+def eval_step(state, batch) -> dict[str, float]:
+    """Run evaluation step. Return mean metrics over the targets"""
+    logits = state.apply_fn({"params": state.params}, x=batch["embedding"])
+    loss = optax.sigmoid_binary_cross_entropy(logits, batch["target"]).mean()
+    target_metrics = calculate_per_target_metrics(logits, batch["target"])
+    metrics = {
+        "loss": loss.item(),
+        **pd.DataFrame(target_metrics).mean(axis=0).to_dict(),
+    }
+    return metrics
+
+
+def calculate_per_target_metrics(logits, targets):
+    """Compute metrics for each target in a multi-label batch"""
+    probs = jax.nn.sigmoid(logits)
+    target_metrics = []
+    for target, prob in zip(targets, probs):
+        target_metrics.append(compute_metrics(target, prob))
+    return target_metrics
+
+
+# 1. Re-initialise the object so it uses the new code
+mlp = ProteinMLP(num_targets=len(targets), dim=512)
+
+# 2. Manual Init
+variables = mlp.init(jax.random.PRNGKey(0), batch["embedding"], train=False)
+params = variables["params"]
+
+# 3. Create State
+manual_state = train_state.TrainState.create(
+    apply_fn=mlp.apply, params=params, tx=optax.adam(0.001)
+)
+
+# 4. Final Training Call
+state, metrics = restorable(train)(
+    state=manual_state,
+    dataset_splits=dataset_splits,
+    batch_size=32,
+    num_steps=600,
+    eval_every=30,
+    store_path="proteins/models/mlp_600",
+)

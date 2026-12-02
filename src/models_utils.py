@@ -9,6 +9,8 @@ import os
 import optax
 import torch
 import math
+import seaborn as sns
+import obonet
 
 from flax.training.train_state import TrainState
 from transformers import PreTrainedTokenizer, PreTrainedModel
@@ -184,3 +186,31 @@ def compute_metrics(
         "auprc": float(skm.average_precision_score(targets, probs)),
         "auroc": float(skm.roc_auc_score(targets, probs)),
     }
+
+
+def get_go_term_descriptions(store_path: str) -> pd.DataFrame:
+
+    # Takes single argument store path, which is the path to a CSV file where the mapping is stored
+    # Get GO term descriptions. Download OBO file if needed. Returns Pandas dataframe
+
+    if not os.path.exists(store_path):
+
+        # Check if the CSV file already exists, if not download process GO OBO
+
+        url = "https://current.geneontology.org/ontology/go-basic.obo"
+        graph = obonet.read_obo(url)
+
+        # Extract GO term IDs and names from the graph nodes.
+        id_to_name = {id: data.get("name") for id, data in graph.nodes(data=True)}
+
+        # node_id and data_dict pairs for each GO term. ID=GO term ID. Data, attributes for term
+        # "name" human readable. Map the term ID to the term name
+
+        go_term_descriptions = pd.DataFrame(
+            zip(id_to_name.keys(), id_to_name.values()),
+            columns=["term", "description"],
+        )
+
+        # Pair each GO term ID with the name, create a dataframe, name columns
+
+        go_term_descriptions.to_csv(store_path, index=False)
