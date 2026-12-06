@@ -28,19 +28,21 @@ from tqdm.auto import tqdm
 from src.models_utils import (
     store_sequence_embeddings,
     load_sequence_embeddings,
-    get_go_term_descriptions,
     build_dataset,
     ProteinMLP,
     compute_metrics,
+    get_go_term_descriptions,
 )
+
 from src.protein_go.protein_go_functions import convert_to_tfds, restorable
 from flax.training.train_state import TrainState
 from src.train import train
+from src.plotting import training_dynamics_plot, heatmap_plot, training_dynamics_plot
 
 logging.set_verbosity_error()
 
-model = "esm2_t6_8M_UR50D"
-model_checkpoint = "facebook/esm2_t6_8M_UR50D"
+# Model and tokenizer selection
+model_checkpoint = "facebook/esm2_t30_150M_UR50D"
 tokenizer = AutoTokenizer.from_pretrained(model_checkpoint)
 model = EsmModel.from_pretrained(model_checkpoint)
 model.to("cuda")
@@ -48,20 +50,19 @@ print("Tokenizer and model loaded successfully.")
 
 labels_path = DATA_DIR / "proteins" / "datasets" / "train_terms.tsv.zip"
 store_path = DATA_DIR / "proteins" / "datasets" / "go_term_descriptions.csv"
+
+# Load GO term descriptions
 go_term_descriptions = get_go_term_descriptions(store_path=store_path)
 
-# Remove generic GO terms e.g "GO:0003674" (molecular function)
-
+# Remove generic GO terms
 labels = (
     pd.read_csv(labels_path, sep="\t")
     .merge(go_term_descriptions, on="term")
     .query("aspect == 'MFO'")
 )
-
 print(f"Value counts for description column:\n{labels['description'].value_counts()}")
 
 # Load FASTA protein sequences
-
 sequence_file = DATA_DIR / "proteins" / "datasets" / "train_sequences.fasta"
 fasta_sequences = SeqIO.parse(open(sequence_file), "fasta")
 
@@ -189,16 +190,19 @@ for split, df in sequence_splits.items():
     print(f"{split} dataset has {len(df)} entries")
 
 # Extracting and storing mean embedding for each protein sequence
-
+print("Extracting and storing mean embeddings for each protein sequence...")
 for split, df in sequence_splits.items():
-    store_sequence_embeddings(
-        sequence_df=df,
-        store_prefix=f"mean_embeddings_{split}",
-        tokenizer=tokenizer,
-        model=model,
-        directory=EMBEDDINGS_DIR,
-        force=True,
-    )
+
+    if not os.path.exists(EMBEDDINGS_DIR / f"mean_embeddings_{split}_{model_checkpoint.replace('/', '_')}.feather"):
+        print(f"Extracting embeddings for {split} dataset...")
+        store_sequence_embeddings(
+            sequence_df=df,
+            store_prefix=f"mean_embeddings_{split}",
+            tokenizer=tokenizer,
+            model=model,
+            directory=EMBEDDINGS_DIR,
+            force=True,
+        )
 
     # Datasets for the model
 
@@ -286,3 +290,42 @@ state, metrics = restorable(train)(
     eval_every=30,
     store_path="proteins/models/mlp_600",
 )
+
+training_dynamics_plot(metrics, output_dir=FIGURES_DIR)
+
+valid_probs = []
+for valid_batch in dataset_splits["valid"].batch(1).as_numpy_iterator():
+  logits = state.apply_fn({"params":state.params}, x=valid_batch["embedding"])
+  valid_probs.extend(jax.nn.sigmoid(logits))
+
+valid_true_df = valid_df[["EntryID"] + targets].set_index("EntryID")
+valid_prob_df = pd.DataFrame(
+    np.stack(valid_probs), columns=targets, index=valid_true_df.index
+)
+
+heatmap_plot(valid_true_df, valid_prob_df, output_dir=FIGURES_DIR)
+
+#Quantify
+
+metrics_by_function ={}
+for function in targets:
+  metrics_by_function[function] = compute_metrics(
+      valid_true_df[function].values, valid_prob_df[function].values
+  )
+
+#This can definitely be more efficient. Need to refactor. 
+
+overview_valid = (
+    pd.DataFrame(metrics_by_function)
+    .T.merge(go_term_descriptions, left_index=True, right_on="term")
+    .set_index("term")
+    .sort_values("auprc", ascending=False)
+)
+
+overview_valid = overview_valid.merge(
+    pd.DataFrame(train_df[targets].sum(), columns=["train_n"]),
+    left_index=True,
+    right_index=True,
+)
+
+training_overview_plot(overview_valid, output_dir=FIGURES_DIR)

@@ -34,7 +34,7 @@ def store_sequence_embeddings(
 ) -> None:
     """Extract and store mean embeddings for each protein sequence."""
 
-    model_name = model.config._name_or_path.split("/")[-1]
+    model_name = model.config._name_or_path.replace("/", "_")
     store_path = os.path.join(directory, f"{store_prefix}_{model_name}.feather")
 
     if not os.path.exists(store_path) or force:
@@ -84,13 +84,17 @@ def get_mean_embeddings(
 
 
 def load_sequence_embeddings(
-    store_file_prefix: str, model_checkpoint: str, directory: Path  # Add this!
+    store_file_prefix: str, model_checkpoint: str, directory: Path
 ) -> pd.DataFrame:
     """Load stored embedding DataFrame from disk."""
     model_name = model_checkpoint.replace("/", "_")
     filename = f"{store_file_prefix}_{model_name}.feather"
 
     full_path = directory / filename
+
+    print(repr(full_path))  # character for cahracter match?
+    print(os.path.exists(full_path))  # check if file exists
+    print(os.listdir(os.path.dirname(full_path)))  # check if file exists in directory
 
     if not full_path.exists():
         raise FileNotFoundError(f"Could not find embedding file at: {full_path}")
@@ -214,3 +218,5 @@ def get_go_term_descriptions(store_path: str) -> pd.DataFrame:
         # Pair each GO term ID with the name, create a dataframe, name columns
 
         go_term_descriptions.to_csv(store_path, index=False)
+
+    return pd.read_csv(store_path)
