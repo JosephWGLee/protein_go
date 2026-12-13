@@ -313,19 +313,17 @@ for function in targets:
       valid_true_df[function].values, valid_prob_df[function].values
   )
 
-#This can definitely be more efficient. Need to refactor. 
+#Combining a dictionary of metrics, GO term description dataframe and the number of GO term counts into one dataframe for plotting 
 
-overview_valid = (
-    pd.DataFrame(metrics_by_function)
-    .T.merge(go_term_descriptions, left_index=True, right_on="term")
-    .set_index("term")
+metrics_df = pd.DataFrame(metrics_by_function).T
+go_term_descriptions_df = go_term_descriptions.set_index("term")
+train_counts_df = pd.DataFrame(train_df[targets].sum().to_frame("train_n"))
+
+overview_valid= (
+    metrics_df
+    .join(go_term_descriptions_df, how="inner join")
+    .join(train_counts_df)
     .sort_values("auprc", ascending=False)
-)
-
-overview_valid = overview_valid.merge(
-    pd.DataFrame(train_df[targets].sum(), columns=["train_n"]),
-    left_index=True,
-    right_index=True,
 )
 
 training_overview_plot(overview_valid, output_dir=FIGURES_DIR)
