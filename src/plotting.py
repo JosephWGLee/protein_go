@@ -68,6 +68,7 @@ def heatmap_plot(valid_true_df: pd.DataFrame, valid_prob_df: pd.DataFrame, outpu
     plt.tight_layout()
     plt.savefig(output_dir / "True_predicted_heatmap.png")
 
+#Function to get these all together.
 
 def training_overview_plot(overview_valid: pd.DataFrame, output_dir: Path) -> None:
     """Plot overview of training instances vs validation auPRC."""
