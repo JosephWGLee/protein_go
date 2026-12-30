@@ -37,9 +37,11 @@ from src.models_utils import (
 from src.protein_go.protein_go_functions import convert_to_tfds, restorable
 from flax.training.train_state import TrainState
 from src.train import train
-from src.plotting import training_dynamics_plot, heatmap_plot, training_dynamics_plot
+from src.plotting import heatmap_plot, training_dynamics_plot, training_overview_plot
 
 logging.set_verbosity_error()
+
+from pipeline import load_model
 
 # Model and tokenizer selection
 model_checkpoint = "facebook/esm2_t30_150M_UR50D"
@@ -47,6 +49,8 @@ tokenizer = AutoTokenizer.from_pretrained(model_checkpoint)
 model = EsmModel.from_pretrained(model_checkpoint)
 model.to("cuda")
 print("Tokenizer and model loaded successfully.")
+
+#yes
 
 labels_path = DATA_DIR / "proteins" / "datasets" / "train_terms.tsv.zip"
 store_path = DATA_DIR / "proteins" / "datasets" / "go_term_descriptions.csv"
@@ -61,6 +65,11 @@ labels = (
     .query("aspect == 'MFO'")
 )
 print(f"Value counts for description column:\n{labels['description'].value_counts()}")
+
+
+
+
+
 
 # Load FASTA protein sequences
 sequence_file = DATA_DIR / "proteins" / "datasets" / "train_sequences.fasta"
@@ -79,6 +88,11 @@ for fasta in fasta_sequences:
         }
     )
 
+
+
+
+
+
 # Merge sequence data with taxonomy and labels, filtering for specific taxonomy IDs (e.g., human, mouse, rat)
 sequence_df = (
     pd.DataFrame(data)
@@ -92,6 +106,10 @@ print(
 )
 
 # Remove generic GO terms and filter for common functions (>=50 occurrences) and sequence length <= 500
+
+
+
+
 
 print(f"Pre-filtering size: {len(sequence_df)}")
 
@@ -111,6 +129,11 @@ sequence_df = sequence_df[sequence_df["Length"] <= 500]
 
 print(f"Post-filtering size: {len(sequence_df)}")
 
+
+
+
+
+
 # Clustering for more representative dataset splitting to prevent overfitting
 
 fasta_df = sequence_df[["EntryID", "Sequence"]].drop_duplicates().set_index("EntryID")
@@ -129,6 +152,9 @@ os.system(
 
 print(f"Clustering complete. Results saved in: {MMSEQS2_DIR}")
 
+
+
+
 sequence_df = (
     sequence_df[["EntryID", "Sequence", "Length", "term"]]
     .assign(value=1)
@@ -137,7 +163,6 @@ sequence_df = (
     .astype(int)
     .reset_index()
 )
-
 # Taking the clustering data
 cluster_file = MMSEQS2_DIR / "cluster_res_cluster.tsv"
 clusters_df = pd.read_csv(cluster_file, sep="\t", names=["ClusterID", "EntryID"])
@@ -155,6 +180,9 @@ pre_splitting_df.insert(1, col.name, col)
 
 print(f"Merged cluster and sequence df...")
 print(f"Number of unique clusters: {pre_splitting_df['ClusterID'].nunique()}")
+
+
+
 
 # Create a Test set
 test_splitter = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
@@ -321,7 +349,7 @@ train_counts_df = pd.DataFrame(train_df[targets].sum().to_frame("train_n"))
 
 overview_valid= (
     metrics_df
-    .join(go_term_descriptions_df, how="inner join")
+    .join(go_term_descriptions_df, how="inner")
     .join(train_counts_df)
     .sort_values("auprc", ascending=False)
 )
