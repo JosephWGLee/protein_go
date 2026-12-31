@@ -51,9 +51,12 @@ from pipeline import (
     run_clustering,
     add_clusters,
     split_data,
+    get_embedding_df,
 )
 
-tokenizer, model = load_model("facebook/esm2_t30_150M_UR50D")
+model_checkpoint = "facebook/esm2_t30_150M_UR50D"
+
+tokenizer, model = load_model(model_checkpoint)
 
 labels_df, go_term_descriptions = load_labels(DATA_DIR)
 
@@ -68,3 +71,7 @@ cluster_df = run_clustering(sequence_df, FASTA_DIR, MMSEQS2_DIR)
 pre_splitting_df = add_clusters(cluster_df, filtered_df)
 
 sequence_splits = split_data(pre_splitting_df)
+
+embedding_dataframes = get_embedding_df(
+    sequence_splits, EMBEDDINGS_DIR, tokenizer, model, model_checkpoint
+)

@@ -58,14 +58,16 @@ def convert_to_tfds(
 
 
 def load_sequence_embeddings(
-    store_file_prefix: str, model_checkpoint: str
+    store_file_prefix: str,
+    model_checkpoint: str,
+    directory: Path,
 ) -> pd.DataFrame:
     """Load stored embedding DataFrame from disk."""
-    if os.path.exists(store_file_prefix):
-        return pd.read_feather(store_file_prefix)
+    # if os.path.exists(store_file_prefix):
+    # return pd.read_feather(store_file_prefix)
 
     model_name = model_checkpoint.replace("/", "_")
-    store_file = f"{store_file_prefix}_{model_name}.feather"
+    store_file = directory / f"{store_file_prefix}_{model_name}.feather"
     return pd.read_feather(store_file)
 
 

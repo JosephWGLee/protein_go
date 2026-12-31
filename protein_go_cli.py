@@ -198,6 +198,7 @@ sequence_splits = {"train": training_data, "valid": validation_data, "test": tes
 for split, df in sequence_splits.items():
     print(f"{split} dataset has {len(df)} entries")
 
+
 # Extracting and storing mean embedding for each protein sequence
 print("Extracting and storing mean embeddings for each protein sequence...")
 for split, df in sequence_splits.items():

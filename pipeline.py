@@ -3,12 +3,22 @@ import pandas as pd
 import Bio
 import subprocess
 import sklearn
+import os
 
 from Bio import SeqIO
 from transformers import AutoTokenizer, EsmModel, PreTrainedModel, PreTrainedTokenizer
 from src.models_utils import get_go_term_descriptions
 from pathlib import Path
 from sklearn.model_selection import GroupShuffleSplit, StratifiedGroupKFold
+
+from src.models_utils import (
+    store_sequence_embeddings,
+    load_sequence_embeddings,
+    build_dataset,
+    ProteinMLP,
+    compute_metrics,
+    get_go_term_descriptions,
+)
 
 
 def load_model(model_checkpoint: str) -> tuple[PreTrainedTokenizer, PreTrainedModel]:
@@ -202,3 +212,43 @@ def split_data(
         print(f"{split} dataset has {len(df)} entries")
 
     return sequence_splits
+
+
+def get_embedding_df(
+    sequence_splits: dict,
+    embeddings_dir: Path,
+    tokenizer: PreTrainedTokenizer,
+    model: PreTrainedModel,
+    model_checkpoint: str,
+) -> dict:
+    """Create embeddings for each data split"""
+
+    print("Extracting and storing mean embeddings for each protein sequence...")
+
+    for split, df in sequence_splits.items():
+        if not os.path.exists(
+            embeddings_dir
+            / f"mean_embeddings_{split}_{model_checkpoint.replace('/', '_')}.feather"
+        ):
+            store_sequence_embeddings(
+                sequence_df=df,
+                store_prefix=f"mean_embeddings_{split}",
+                tokenizer=tokenizer,
+                model=model,
+                directory=embeddings_dir,
+                force=True,
+            )
+
+    ttv_dic = {}
+
+    for string in [
+        "mean_embeddings_train",
+        "mean_embeddings_valid",
+        "mean_embeddings_test",
+    ]:
+        ttv_dic[string] = load_sequence_embeddings(
+            string, model_checkpoint=model_checkpoint, directory=embeddings_dir
+        )
+
+    print("beans")
+    return ttv_dic
