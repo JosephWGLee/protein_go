@@ -50,7 +50,7 @@ model = EsmModel.from_pretrained(model_checkpoint)
 model.to("cuda")
 print("Tokenizer and model loaded successfully.")
 
-#yes
+# yes
 
 labels_path = DATA_DIR / "proteins" / "datasets" / "train_terms.tsv.zip"
 store_path = DATA_DIR / "proteins" / "datasets" / "go_term_descriptions.csv"
@@ -65,10 +65,6 @@ labels = (
     .query("aspect == 'MFO'")
 )
 print(f"Value counts for description column:\n{labels['description'].value_counts()}")
-
-
-
-
 
 
 # Load FASTA protein sequences
@@ -89,10 +85,6 @@ for fasta in fasta_sequences:
     )
 
 
-
-
-
-
 # Merge sequence data with taxonomy and labels, filtering for specific taxonomy IDs (e.g., human, mouse, rat)
 sequence_df = (
     pd.DataFrame(data)
@@ -106,9 +98,6 @@ print(
 )
 
 # Remove generic GO terms and filter for common functions (>=50 occurrences) and sequence length <= 500
-
-
-
 
 
 print(f"Pre-filtering size: {len(sequence_df)}")
@@ -130,10 +119,6 @@ sequence_df = sequence_df[sequence_df["Length"] <= 500]
 print(f"Post-filtering size: {len(sequence_df)}")
 
 
-
-
-
-
 # Clustering for more representative dataset splitting to prevent overfitting
 
 fasta_df = sequence_df[["EntryID", "Sequence"]].drop_duplicates().set_index("EntryID")
@@ -151,8 +136,6 @@ os.system(
 )
 
 print(f"Clustering complete. Results saved in: {MMSEQS2_DIR}")
-
-
 
 
 sequence_df = (
@@ -180,8 +163,6 @@ pre_splitting_df.insert(1, col.name, col)
 
 print(f"Merged cluster and sequence df...")
 print(f"Number of unique clusters: {pre_splitting_df['ClusterID'].nunique()}")
-
-
 
 
 # Create a Test set
@@ -221,7 +202,10 @@ for split, df in sequence_splits.items():
 print("Extracting and storing mean embeddings for each protein sequence...")
 for split, df in sequence_splits.items():
 
-    if not os.path.exists(EMBEDDINGS_DIR / f"mean_embeddings_{split}_{model_checkpoint.replace('/', '_')}.feather"):
+    if not os.path.exists(
+        EMBEDDINGS_DIR
+        / f"mean_embeddings_{split}_{model_checkpoint.replace('/', '_')}.feather"
+    ):
         print(f"Extracting embeddings for {split} dataset...")
         store_sequence_embeddings(
             sequence_df=df,
@@ -323,8 +307,8 @@ training_dynamics_plot(metrics, output_dir=FIGURES_DIR)
 
 valid_probs = []
 for valid_batch in dataset_splits["valid"].batch(1).as_numpy_iterator():
-  logits = state.apply_fn({"params":state.params}, x=valid_batch["embedding"])
-  valid_probs.extend(jax.nn.sigmoid(logits))
+    logits = state.apply_fn({"params": state.params}, x=valid_batch["embedding"])
+    valid_probs.extend(jax.nn.sigmoid(logits))
 
 valid_true_df = valid_df[["EntryID"] + targets].set_index("EntryID")
 valid_prob_df = pd.DataFrame(
@@ -333,23 +317,22 @@ valid_prob_df = pd.DataFrame(
 
 heatmap_plot(valid_true_df, valid_prob_df, output_dir=FIGURES_DIR)
 
-#Quantify
+# Quantify
 
-metrics_by_function ={}
+metrics_by_function = {}
 for function in targets:
-  metrics_by_function[function] = compute_metrics(
-      valid_true_df[function].values, valid_prob_df[function].values
-  )
+    metrics_by_function[function] = compute_metrics(
+        valid_true_df[function].values, valid_prob_df[function].values
+    )
 
-#Combining a dictionary of metrics, GO term description dataframe and the number of GO term counts into one dataframe for plotting 
+# Combining a dictionary of metrics, GO term description dataframe and the number of GO term counts into one dataframe for plotting
 
 metrics_df = pd.DataFrame(metrics_by_function).T
 go_term_descriptions_df = go_term_descriptions.set_index("term")
 train_counts_df = pd.DataFrame(train_df[targets].sum().to_frame("train_n"))
 
-overview_valid= (
-    metrics_df
-    .join(go_term_descriptions_df, how="inner")
+overview_valid = (
+    metrics_df.join(go_term_descriptions_df, how="inner")
     .join(train_counts_df)
     .sort_values("auprc", ascending=False)
 )

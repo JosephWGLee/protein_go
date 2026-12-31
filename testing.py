@@ -13,7 +13,7 @@ import flax.training.train_state as train_state
 import sklearn
 import optax
 
-from pathlib import Path 
+from pathlib import Path
 from Bio import SeqIO
 from config import (
     PROJECT_ROOT,
@@ -42,7 +42,16 @@ from src.plotting import heatmap_plot, training_dynamics_plot, training_overview
 
 logging.set_verbosity_error()
 
-from pipeline import load_model, load_labels, load_sequences, build_sequence_df, filter_sequences, run_clustering, add_clusters
+from pipeline import (
+    load_model,
+    load_labels,
+    load_sequences,
+    build_sequence_df,
+    filter_sequences,
+    run_clustering,
+    add_clusters,
+    split_data,
+)
 
 tokenizer, model = load_model("facebook/esm2_t30_150M_UR50D")
 
@@ -57,3 +66,5 @@ filtered_df = filter_sequences(sequence_df)
 cluster_df = run_clustering(sequence_df, FASTA_DIR, MMSEQS2_DIR)
 
 pre_splitting_df = add_clusters(cluster_df, filtered_df)
+
+sequence_splits = split_data(pre_splitting_df)
